@@ -214,65 +214,75 @@ struct ModelRow: View {
 
 struct OnlineSettingsSection: View {
     @Environment(AppState.self) private var state
-    @State private var testing = false
-    @State private var result: (ok: Bool, text: String)?
-    @State private var serverModels: [RemoteModel] = []
+    @State private var showAdvanced = false
 
     var body: some View {
         @Bindable var state = state
         Section {
-            TextField("https://your-tinychat-site", text: $state.remote.baseURL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            SecureField("API key (if the site needs one)", text: $state.remote.apiKey)
-            if serverModels.isEmpty {
-                TextField("Model id", text: $state.remote.model)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+            if state.remoteModels.isEmpty {
+                HStack {
+                    Text("Model")
+                    Spacer()
+                    Text(state.remote.model.isEmpty ? "Newest TinyChat" : state.remoteModelName)
+                        .foregroundStyle(Theme.inkSoft)
+                }
             } else {
                 Picker("Model", selection: $state.remote.model) {
-                    ForEach(serverModels) { Text($0.name).tag($0.id) }
+                    ForEach(state.remoteModels) { m in
+                        Text(m.name).tag(m.id)
+                    }
                 }
+            }
+
+            Button {
+                Task { await state.refreshRemoteModels() }
+            } label: {
+                HStack {
+                    Label("Check connection", systemImage: "arrow.triangle.2.circlepath")
+                    Spacer()
+                    if state.remoteStatus == .checking { ProgressView() }
+                }
+            }
+            .disabled(state.remoteStatus == .checking)
+
+            switch state.remoteStatus {
+            case .ok:
+                Label("Connected. \(state.remoteModels.count) model\(state.remoteModels.count == 1 ? "" : "s") online.",
+                      systemImage: "checkmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.moss)
+            case .failed(let why):
+                Label(why, systemImage: "wifi.exclamationmark")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.warn)
+            default:
+                EmptyView()
             }
         } header: {
             Text("TinyChat website")
         } footer: {
-            Text("Placeholder until the website's API is wired in. Right now this speaks the common OpenAI-style chat API.")
+            Text("Chats go to guythatlives.net. No account needed. Online replies come without thinking or web search.")
         }
 
         Section {
-            Button {
-                Task { await test() }
-            } label: {
-                HStack {
-                    Label("Test connection", systemImage: "bolt.horizontal")
-                    Spacer()
-                    if testing { ProgressView() }
+            DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                TextField(RemoteConfig.defaultBaseURL, text: $state.remote.baseURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                SecureField("API key (not needed today)", text: $state.remote.apiKey)
+                if state.remote.baseURL != RemoteConfig.defaultBaseURL {
+                    Button("Use guythatlives.net") {
+                        state.remote.baseURL = RemoteConfig.defaultBaseURL
+                        Task { await state.refreshRemoteModels() }
+                    }
                 }
             }
-            .disabled(!state.remote.isConfigured || testing)
-
-            if let result {
-                Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                    .font(.footnote)
-                    .foregroundStyle(result.ok ? Theme.moss : Theme.warn)
+        } footer: {
+            if showAdvanced {
+                Text("Point the app at another TinyChat server, like your PC on home Wi-Fi (http://192.168.x.x:PORT).")
             }
         }
-    }
-
-    private func test() async {
-        testing = true
-        defer { testing = false }
-        do {
-            let list = try await RemoteClientFactory.make(state.remote).listModels()
-            serverModels = list
-            if let first = list.first, !list.contains(where: { $0.id == state.remote.model }) {
-                state.remote.model = first.id
-            }
-            result = (true, "Connected. \(list.count) model\(list.count == 1 ? "" : "s") available.")
-        } catch {
-            result = (false, error.localizedDescription)
-        }
+        .task { if state.remoteModels.isEmpty { await state.refreshRemoteModels() } }
     }
 }

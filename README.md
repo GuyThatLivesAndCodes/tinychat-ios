@@ -3,7 +3,7 @@
 Chat with TinyChat, the tiny from-scratch language model, right on your phone.
 
 - **On this phone:** download a TinyChat GGUF once (V14.1 is ~114 MB) and chat fully offline. Runs on llama.cpp with Metal.
-- **Online:** send chats to the TinyChat website instead (saves space, needs internet). The client is pluggable and currently speaks the OpenAI-style API as a placeholder until the website's own API is wired in.
+- **Online:** send chats to the TinyChat website (guythatlives.net) through its public OpenAI-compatible `/v1` API. No account or key needed. The app lists whatever models the site hosts and picks the newest TinyChat by default.
 
 ## Features
 
@@ -47,9 +47,9 @@ xcodegen generate
 open TinyChat.xcodeproj
 ```
 
-## Wiring up the website
+## Online mode and the website
 
-Add a type conforming to `RemoteChatClient` (`listModels()` and `streamReply(...)`) for the site's real endpoints, then return it from `RemoteClientFactory.make`. The Online settings screen already has server address, API key, model picker and a connection test.
+`TinyChatWebClient` talks to the site's `lib/openai-api.js`: `GET /v1/models` and streaming `POST /v1/chat/completions`. It sends temperature, top_p, top_k, repeat_penalty and max_tokens, which the server reads. No server changes were needed. Thinking models (V10+) answer at Low effort with no tools over this API. Model downloads from the site (`/models/...`) need a login, so on-device downloads come from Hugging Face instead. Under Models › Advanced you can point the app at another server, e.g. your PC on home Wi-Fi.
 
 ## Updating llama.cpp
 

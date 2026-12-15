@@ -69,7 +69,7 @@ struct EmptyChatView: View {
         case .onDevice:
             return "I'm TinyChat, a very small language model living right here on your phone. No internet needed. I get things wrong sometimes, so double-check anything important."
         case .online:
-            return "I'm TinyChat, running on the TinyChat website. I get things wrong sometimes, so double-check anything important."
+            return "I'm TinyChat, answering from guythatlives.net. I get things wrong sometimes, so double-check anything important."
         }
     }
 

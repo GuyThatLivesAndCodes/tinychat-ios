@@ -16,7 +16,12 @@ final class AppState {
     // Persisted
     var conversations: [Conversation] = [] { didSet { scheduleSave() } }
     var currentID: UUID?
-    var mode: ChatMode = .onDevice { didSet { saveSettings() } }
+    var mode: ChatMode = .onDevice {
+        didSet {
+            saveSettings()
+            if mode == .online, oldValue != .online { Task { await refreshRemoteModels() } }
+        }
+    }
     var activeModelID: String? { didSet { saveSettings() } }
     var generation = GenerationSettings() { didSet { saveSettings() } }
     var remote = RemoteConfig() { didSet { saveSettings() } }
@@ -29,6 +34,11 @@ final class AppState {
     /// True between "send" and the first word arriving (drives the typing dots).
     private(set) var isWaitingForFirstToken = false
     var errorBanner: String?
+    /// Models the website offers (filled from GET /v1/models).
+    private(set) var remoteModels: [RemoteModel] = []
+    private(set) var remoteStatus: RemoteStatus = .unknown
+
+    enum RemoteStatus: Equatable { case unknown, checking, ok, failed(String) }
 
     @ObservationIgnored private var genTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -39,6 +49,32 @@ final class AppState {
         if activeModelID == nil || models.model(id: activeModelID).map(models.isInstalled) != true {
             activeModelID = models.installed.first?.id
         }
+        if mode == .online { Task { await refreshRemoteModels() } }
+    }
+
+    /// Asks the website which models it has, and picks the newest TinyChat if none is chosen.
+    @discardableResult
+    func refreshRemoteModels() async -> Bool {
+        guard remote.isConfigured else { remoteStatus = .failed(RemoteError.notConfigured.localizedDescription); return false }
+        remoteStatus = .checking
+        do {
+            let list = try await RemoteClientFactory.make(remote).listModels()
+            remoteModels = list
+            if list.isEmpty { throw RemoteError.noModels }
+            if !list.contains(where: { $0.id == remote.model }), let pick = RemoteModel.preferred(list) {
+                remote.model = pick.id
+            }
+            remoteStatus = .ok
+            return true
+        } catch {
+            remoteStatus = .failed(error.localizedDescription)
+            return false
+        }
+    }
+
+    var remoteModelName: String {
+        remoteModels.first { $0.id == remote.model }?.name
+            ?? (remote.model.isEmpty ? "TinyChat online" : ModelStore.prettyName(remote.model))
     }
 
     // MARK: Current chat
@@ -54,7 +90,7 @@ final class AppState {
     var engineLabel: String {
         switch mode {
         case .onDevice: return activeModel?.name.replacingOccurrences(of: "TinyChat ", with: "") ?? "No model"
-        case .online: return remote.isConfigured ? remote.model : "Online"
+        case .online: return remoteModelName.replacingOccurrences(of: "TinyChat ", with: "")
         }
     }
 
@@ -154,7 +190,7 @@ final class AppState {
         let label: String
         switch mode {
         case .onDevice: label = (activeModel?.name ?? "TinyChat") + " · on this phone"
-        case .online: label = remote.model + " · online"
+        case .online: label = remoteModelName + " · online"
         }
         let replyID = UUID()
         mutateCurrent { $0.messages.append(ChatMessage(id: replyID, role: .assistant, text: "", modelLabel: label)) }
@@ -181,8 +217,15 @@ final class AppState {
                     }
                     stream = LlamaRunner.shared.generate(turns: turns, settings: settings)
                 case .online:
-                    stream = RemoteClientFactory.make(remoteCfg)
-                        .streamReply(model: remoteCfg.model, turns: turns, settings: settings)
+                    var cfg = remoteCfg
+                    if cfg.model.isEmpty {
+                        // First message online: find out what the website has.
+                        _ = await self.refreshRemoteModels()
+                        cfg = self.remote
+                        if cfg.model.isEmpty { throw RemoteError.noModels }
+                    }
+                    stream = RemoteClientFactory.make(cfg)
+                        .streamReply(model: cfg.model, turns: turns, settings: settings)
                 }
                 var lastFlush = Date.distantPast
                 for try await piece in stream {

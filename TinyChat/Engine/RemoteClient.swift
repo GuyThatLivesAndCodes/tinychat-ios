@@ -11,13 +11,17 @@ protocol RemoteChatClient: Sendable {
 struct RemoteModel: Identifiable, Codable, Hashable, Sendable {
     var id: String
     var name: String
+    var sizeBytes: Int64?
 }
 
 struct RemoteConfig: Codable, Equatable, Sendable {
-    /// e.g. https://tinychat.example.com  (placeholder until the website source is wired in)
-    var baseURL: String = ""
+    static let defaultBaseURL = "https://guythatlives.net"
+
+    /// The TinyChat website. Its OpenAI-compatible API lives under /v1 and needs no key.
+    var baseURL: String = RemoteConfig.defaultBaseURL
     var apiKey: String = ""
-    var model: String = "tinychat-v14.1"
+    /// Model id = the GGUF filename without .gguf. Empty means "pick the newest TinyChat".
+    var model: String = ""
 
     var isConfigured: Bool { URL(string: baseURL)?.host != nil }
 }
@@ -26,21 +30,35 @@ enum RemoteError: LocalizedError {
     case notConfigured
     case badStatus(Int, String)
     case badResponse
+    case server(String)
+    case noModels
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured: return "Online mode isn't set up yet. Add the server address in Settings."
-        case .badStatus(let code, let body): return "The server said no (\(code)). \(body.prefix(140))"
-        case .badResponse: return "The server sent something I couldn't read."
+        case .notConfigured: return "Online mode isn't set up yet. Add the server address in Models."
+        case .badStatus(let code, let body): return "The website said no (\(code)). \(RemoteError.message(from: body))"
+        case .badResponse: return "The website sent something I couldn't read."
+        case .server(let msg): return "The website hit a snag: \(msg)"
+        case .noModels: return "The website doesn't have any models up right now."
         }
+    }
+
+    /// Pulls `error.message` out of an OpenAI-style error body when there is one.
+    static func message(from body: String) -> String {
+        if let data = body.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let err = obj["error"] as? [String: Any], let msg = err["message"] as? String {
+            return msg
+        }
+        return String(body.prefix(140))
     }
 }
 
-/// Placeholder client that speaks the common OpenAI-style API
-/// (`GET /v1/models`, `POST /v1/chat/completions` with `stream: true`, server-sent events).
-/// When the TinyChat website source arrives, either adjust the paths/fields here
-/// or add a `TinyChatWebClient` conforming to `RemoteChatClient` and return it from `RemoteClientFactory`.
-struct OpenAIStyleClient: RemoteChatClient {
+/// Talks to the TinyChat website's public API (lib/openai-api.js on the site):
+/// `GET /v1/models`, `POST /v1/chat/completions` with `stream: true` (server-sent events, ends with [DONE]).
+/// No key needed. The server reads temperature, top_p, top_k, repeat_penalty and max_tokens,
+/// and answers thinking models (V10+) at Low effort with no tools.
+struct TinyChatWebClient: RemoteChatClient {
     let config: RemoteConfig
 
     private func url(_ path: String) throws -> URL {
@@ -61,11 +79,13 @@ struct OpenAIStyleClient: RemoteChatClient {
     }
 
     func listModels() async throws -> [RemoteModel] {
-        struct Resp: Decodable { struct M: Decodable { let id: String }; let data: [M] }
-        let (data, resp) = try await URLSession.shared.data(for: try request("v1/models"))
+        struct Resp: Decodable { struct M: Decodable { let id: String; let size_bytes: Int64? }; let data: [M] }
+        var req = try request("v1/models")
+        req.timeoutInterval = 20
+        let (data, resp) = try await URLSession.shared.data(for: req)
         try check(resp, data)
-        let decoded = try JSONDecoder().decode(Resp.self, from: data)
-        return decoded.data.map { RemoteModel(id: $0.id, name: $0.id) }
+        guard let decoded = try? JSONDecoder().decode(Resp.self, from: data) else { throw RemoteError.badResponse }
+        return decoded.data.map { RemoteModel(id: $0.id, name: ModelStore.prettyName($0.id), sizeBytes: $0.size_bytes) }
     }
 
     func streamReply(model: String, turns: [ChatTurn], settings: GenerationSettings) -> AsyncThrowingStream<String, Error> {
@@ -77,6 +97,7 @@ struct OpenAIStyleClient: RemoteChatClient {
                     let body: [String: Any] = [
                         "model": model,
                         "stream": true,
+                        "stream_options": ["include_usage": false],
                         "temperature": settings.temperature,
                         "top_p": settings.topP,
                         "top_k": settings.topK,
@@ -89,7 +110,7 @@ struct OpenAIStyleClient: RemoteChatClient {
                     let (bytes, resp) = try await URLSession.shared.bytes(for: req)
                     if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                         var text = ""
-                        for try await line in bytes.lines { text += line; if text.count > 400 { break } }
+                        for try await line in bytes.lines { text += line; if text.count > 2000 { break } }
                         throw RemoteError.badStatus(http.statusCode, text)
                     }
                     for try await line in bytes.lines {
@@ -97,7 +118,8 @@ struct OpenAIStyleClient: RemoteChatClient {
                         guard line.hasPrefix("data:") else { continue }
                         let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
                         if payload == "[DONE]" { break }
-                        if let piece = Self.deltaText(payload) { continuation.yield(piece) }
+                        if let msg = Self.errorText(payload) { throw RemoteError.server(msg) }
+                        if let piece = Self.deltaText(payload), !piece.isEmpty { continuation.yield(piece) }
                     }
                     continuation.finish()
                 } catch {
@@ -106,6 +128,13 @@ struct OpenAIStyleClient: RemoteChatClient {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    private static func errorText(_ json: String) -> String? {
+        guard json.contains("\"error\""), let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let err = obj["error"] as? [String: Any] else { return nil }
+        return (err["message"] as? String) ?? "unknown error"
     }
 
     private static func deltaText(_ json: String) -> String? {
@@ -120,13 +149,33 @@ struct OpenAIStyleClient: RemoteChatClient {
     private func check(_ resp: URLResponse, _ data: Data) throws {
         guard let http = resp as? HTTPURLResponse else { throw RemoteError.badResponse }
         guard (200..<300).contains(http.statusCode) else {
-            throw RemoteError.badStatus(http.statusCode, String(decoding: data.prefix(400), as: UTF8.self))
+            throw RemoteError.badStatus(http.statusCode, String(decoding: data.prefix(2000), as: UTF8.self))
         }
     }
 }
 
 enum RemoteClientFactory {
     static func make(_ config: RemoteConfig) -> RemoteChatClient {
-        OpenAIStyleClient(config: config)
+        TinyChatWebClient(config: config)
+    }
+}
+
+extension RemoteModel {
+    /// Rough "newest TinyChat first" order: tinychat-v14.1 > v13b > v12.3 > anything else.
+    static func preferred(_ list: [RemoteModel]) -> RemoteModel? {
+        func version(_ id: String) -> [Int] {
+            let low = id.lowercased()
+            guard let r = low.range(of: #"tinychat-v(\d+)(?:\.(\d+))?"#, options: .regularExpression) else { return [] }
+            let digits = low[r].dropFirst("tinychat-v".count).split(separator: ".").compactMap { Int($0.prefix { $0.isNumber }) }
+            return digits
+        }
+        let chat = list.filter { !version($0.id).isEmpty }
+        let pool = chat.isEmpty ? list : chat
+        return pool.max { a, b in
+            let va = version(a.id), vb = version(b.id)
+            if va != vb { return va.lexicographicallyPrecedes(vb) }
+            // Same version: prefer the plain chat build over "pretrain"/"base" files.
+            return a.id.contains("pretrain") && !b.id.contains("pretrain")
+        }
     }
 }

@@ -68,14 +68,28 @@ struct EnginePill: View {
                 }
             }
             Section("Online") {
-                Button {
-                    state.mode = .online
-                    if !state.remote.isConfigured { openModels() }
-                } label: {
-                    if state.mode == .online {
-                        Label("TinyChat website", systemImage: "checkmark")
-                    } else {
-                        Label("TinyChat website", systemImage: "globe")
+                if state.remoteModels.isEmpty {
+                    Button {
+                        state.mode = .online
+                    } label: {
+                        if state.mode == .online {
+                            Label("TinyChat website", systemImage: "checkmark")
+                        } else {
+                            Label("TinyChat website", systemImage: "globe")
+                        }
+                    }
+                } else {
+                    ForEach(state.remoteModels) { m in
+                        Button {
+                            state.remote.model = m.id
+                            state.mode = .online
+                        } label: {
+                            if state.mode == .online && state.remote.model == m.id {
+                                Label(m.name, systemImage: "checkmark")
+                            } else {
+                                Text(m.name)
+                            }
+                        }
                     }
                 }
             }
