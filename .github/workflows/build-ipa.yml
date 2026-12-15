@@ -42,6 +42,15 @@ jobs:
             | tee build.log | grep -E "error:|warning: .*TinyChat/|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/Build/Products/Release-iphoneos/TinyChat.app
 
+      - name: Check app bundle
+        run: |
+          APP=build/Build/Products/Release-iphoneos/TinyChat.app
+          ls -la "$APP" "$APP/Frameworks"
+          test -f "$APP/Frameworks/llama.framework/llama" || { echo "llama.framework not embedded"; exit 1; }
+          otool -L "$APP/TinyChat" | grep -i llama
+          echo "Warnings in app sources: $(grep -c 'TinyChat/.*warning:' build.log || true)"
+          grep 'TinyChat/.*warning:' build.log | sort -u | head -30 || true
+
       - name: Package .ipa
         run: |
           mkdir -p Payload
