@@ -181,9 +181,11 @@ final class AppState {
     }
 
     func stop() {
+        guard genTask != nil else { return }
         genTask?.cancel()
         genTask = nil
-        if mode == .onDevice { LlamaRunner.shared.cancel() }
+        // Only stop the model if a chat reply is what's running (never cut off a benchmark case).
+        if mode == .onDevice, isGenerating, !bench.isRunning { LlamaRunner.shared.cancel() }
     }
 
     private func startReply() {
