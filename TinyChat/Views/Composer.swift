@@ -30,7 +30,7 @@ struct Composer: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Theme.ink)
                             .frame(width: 34, height: 34)
-                            .background(Circle().fill(Theme.sunk))
+                            .glassCircle()
                     }
                     .accessibilityLabel("Stop")
                 } else {
@@ -49,21 +49,17 @@ struct Composer: View {
             .padding(.bottom, 6)
             .transition(.scale.combined(with: .opacity))
         }
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Theme.card)
-                .shadow(color: .black.opacity(0.06), radius: 10, y: 2)
-        )
+        .glassCard(cornerRadius: 24, interactive: true)
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(focused.wrappedValue ? Theme.ember.opacity(0.45) : Theme.line, lineWidth: 1)
+                .strokeBorder(Theme.ember.opacity(focused.wrappedValue ? 0.45 : 0), lineWidth: 1)
+                .allowsHitTesting(false)
         )
         .animation(.snappy(duration: 0.2), value: state.isGenerating)
         .animation(.easeOut(duration: 0.15), value: focused.wrappedValue)
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
-        .background(Theme.paper.opacity(0.96).ignoresSafeArea(edges: .bottom))
     }
 
     private var placeholder: String {

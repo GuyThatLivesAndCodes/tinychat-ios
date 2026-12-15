@@ -11,7 +11,7 @@ struct ChatView: View {
 
     var body: some View {
         ZStack {
-            Theme.paper.ignoresSafeArea()
+            Backdrop(intensity: messages.isEmpty ? 1 : 0.45)
 
             if messages.isEmpty {
                 EmptyChatView(openModels: openModels) { prompt in
@@ -250,7 +250,7 @@ struct ErrorBanner: View {
             .accessibilityLabel("Dismiss")
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.card).shadow(color: .black.opacity(0.08), radius: 8, y: 2))
+        .glassCard(cornerRadius: 16, tint: Theme.warn)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }

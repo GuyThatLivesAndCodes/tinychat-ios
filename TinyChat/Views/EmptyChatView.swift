@@ -74,6 +74,7 @@ struct EmptyChatView: View {
     }
 
     private var starterGrid: some View {
+        GlassGroup(spacing: 10) {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(picks, id: \.self) { item in
                 Button { onPick(item.text) } label: {
@@ -91,11 +92,12 @@ struct EmptyChatView: View {
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.card))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.line))
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .glassCard(cornerRadius: 18, interactive: true)
                 }
                 .buttonStyle(PressableStyle())
             }
+        }
         }
     }
 }
@@ -147,8 +149,7 @@ struct SetupCard: View {
             }
         }
         .padding(18)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line))
+        .glassCard(cornerRadius: 24)
     }
 }
 

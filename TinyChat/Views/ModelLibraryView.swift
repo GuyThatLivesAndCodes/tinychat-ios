@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ModelLibraryView: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
+    var embedded = false
 
     @State private var importing = false
     @State private var addingLink = false
@@ -13,9 +14,17 @@ struct ModelLibraryView: View {
     @State private var confirmDelete: LocalModel?
 
     var body: some View {
+        if embedded {
+            content
+        } else {
+            NavigationStack { content }
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var content: some View {
         @Bindable var state = state
-        NavigationStack {
-            List {
+        return List {
                 Section {
                     Picker("Where TinyChat runs", selection: $state.mode) {
                         ForEach(ChatMode.allCases) { m in
@@ -38,12 +47,14 @@ struct ModelLibraryView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.paper.ignoresSafeArea())
+            .background(Backdrop(intensity: 0.5))
             .navigationTitle("Models")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }.fontWeight(.semibold)
+                if !embedded {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") { dismiss() }.fontWeight(.semibold)
+                    }
                 }
             }
             .fileImporter(isPresented: $importing,
@@ -84,9 +95,7 @@ struct ModelLibraryView: View {
                 }
             }
             .animation(.snappy, value: toast)
-        }
-        .presentationDragIndicator(.visible)
-        .onAppear { state.models.rescan() }
+            .onAppear { state.models.rescan() }
     }
 
     @ViewBuilder

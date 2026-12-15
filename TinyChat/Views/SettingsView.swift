@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
+    var embedded = false
     @State private var confirmWipe = false
 
     private var version: String {
@@ -12,9 +13,37 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        if embedded {
+            form
+        } else {
+            NavigationStack { form }
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var form: some View {
         @Bindable var state = state
-        NavigationStack {
-            Form {
+        return Form {
+                Section {
+                    NavigationLink {
+                        ModelLibraryView(embedded: true)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: state.mode.icon)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.userBubble))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Models").foregroundStyle(Theme.ink)
+                                Text("\(state.mode.label) · \(state.engineLabel)")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.inkSoft)
+                            }
+                        }
+                    }
+                }
+
                 Section {
                     ZStack(alignment: .topLeading) {
                         if state.generation.systemPrompt.isEmpty {
@@ -86,12 +115,14 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.paper.ignoresSafeArea())
+            .background(Backdrop(intensity: 0.5))
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(embedded ? .large : .inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }.fontWeight(.semibold)
+                if !embedded {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") { dismiss() }.fontWeight(.semibold)
+                    }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -103,8 +134,6 @@ struct SettingsView: View {
             } message: {
                 Text("This can't be undone.")
             }
-        }
-        .presentationDragIndicator(.visible)
     }
 
     private func hideKeyboard() {

@@ -13,13 +13,18 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: Xcode version
         run: xcodebuild -version
+
+      - name: Logic tests (benchmark scorer + presets)
+        run: |
+          swiftc -O -o /tmp/logic-tests TinyChat/Models/Chat.swift TinyChat/Bench/BenchModels.swift TinyChat/Bench/BenchPresets.swift Tests/LogicTests/main.swift
+          /tmp/logic-tests
 
       - name: Generate Xcode project
         run: |

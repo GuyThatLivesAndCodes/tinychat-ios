@@ -58,7 +58,7 @@ struct HistoryView: View {
                     .scrollContentBackground(.hidden)
                 }
             }
-            .background(Theme.paper.ignoresSafeArea())
+            .background(Backdrop(intensity: 0.5))
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search chats")
             .navigationTitle("Chats")
             .navigationBarTitleDisplayMode(.inline)

@@ -29,6 +29,7 @@ final class AppState {
 
     // Live
     let models = ModelStore()
+    let bench: BenchStore
     private(set) var isGenerating = false
     private(set) var isLoadingModel = false
     /// True between "send" and the first word arriving (drives the typing dots).
@@ -44,6 +45,7 @@ final class AppState {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     init() {
+        bench = BenchStore()
         loadSettings()
         loadConversations()
         if activeModelID == nil || models.model(id: activeModelID).map(models.isInstalled) != true {
@@ -134,6 +136,10 @@ final class AppState {
     func send(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isGenerating else { return }
+        guard !bench.isRunning else {
+            errorBanner = "A benchmark is running. Chat again once it's done (or stop it in the Benchmark tab)."
+            return
+        }
         guard canChat else {
             errorBanner = mode == .onDevice
                 ? "Download a model first, then we can talk."
@@ -331,6 +337,40 @@ final class AppState {
         guard !loadingSettings else { return }
         let s = SavedSettings(mode: mode, activeModelID: activeModelID, generation: generation, remote: remote, hapticsOn: hapticsOn)
         if let data = try? JSONEncoder().encode(s) { UserDefaults.standard.set(data, forKey: "settings.v1") }
+    }
+}
+
+// MARK: - Benchmark targets
+
+struct TargetOption: Identifiable, Hashable {
+    let target: ModelTarget
+    let name: String
+    var id: ModelTarget { target }
+    var icon: String { target.isOnline ? "globe" : "iphone" }
+    var detail: String { target.isOnline ? "Online" : "On this phone" }
+}
+
+extension AppState {
+    /// Everything a benchmark can run on right now.
+    var benchTargets: [TargetOption] {
+        models.installed.map { TargetOption(target: .local($0.id), name: $0.name) }
+            + remoteModels.map { TargetOption(target: .online($0.id), name: $0.name) }
+    }
+
+    func name(for target: ModelTarget) -> String {
+        switch target {
+        case .local(let id): return models.model(id: id)?.name ?? ModelStore.prettyName(id)
+        case .online(let id): return remoteModels.first { $0.id == id }?.name ?? ModelStore.prettyName(id)
+        }
+    }
+
+    /// The bench target if it's still usable, else a sensible default.
+    var resolvedBenchTarget: ModelTarget? {
+        let options = benchTargets.map(\.target)
+        if let t = bench.target, options.contains(t) { return t }
+        if mode == .onDevice, let id = activeModelID, options.contains(.local(id)) { return .local(id) }
+        if mode == .online, !remote.model.isEmpty, options.contains(.online(remote.model)) { return .online(remote.model) }
+        return options.first
     }
 }
 

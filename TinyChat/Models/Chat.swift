@@ -36,7 +36,7 @@ struct Conversation: Identifiable, Codable, Hashable, Sendable {
 }
 
 /// One turn handed to a backend (local or remote).
-struct ChatTurn: Codable, Sendable, Equatable {
+struct ChatTurn: Codable, Sendable, Hashable {
     var role: ChatRole
     var text: String
 }

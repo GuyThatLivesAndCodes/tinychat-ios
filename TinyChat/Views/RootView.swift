@@ -1,10 +1,31 @@
 import SwiftUI
 
+enum AppTab: Hashable { case chat, bench, settings }
+
 struct RootView: View {
     @Environment(AppState.self) private var state
+    @State private var tab: AppTab = .chat
+
+    var body: some View {
+        TabView(selection: $tab) {
+            ChatTab(openSettings: { tab = .settings })
+                .tabItem { Label("Chat", systemImage: "bubble.left.and.text.bubble.right") }
+                .tag(AppTab.chat)
+            BenchHomeView()
+                .tabItem { Label("Benchmark", systemImage: "gauge.with.dots.needle.67percent") }
+                .tag(AppTab.bench)
+            NavigationStack { SettingsView(embedded: true) }
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(AppTab.settings)
+        }
+    }
+}
+
+struct ChatTab: View {
+    @Environment(AppState.self) private var state
+    var openSettings: () -> Void
     @State private var showHistory = false
     @State private var showModels = false
-    @State private var showSettings = false
 
     var body: some View {
         NavigationStack {
@@ -12,12 +33,12 @@ struct RootView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { showHistory = true } label: {
-                            Image(systemName: "text.bubble")
+                            Image(systemName: "clock.arrow.circlepath")
                         }
                         .accessibilityLabel("Past chats")
                     }
                     ToolbarItem(placement: .principal) {
-                        EnginePill(openModels: { showModels = true }, openSettings: { showSettings = true })
+                        EnginePill(openModels: { showModels = true })
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { withAnimation(.snappy) { state.newChat() } } label: {
@@ -28,17 +49,14 @@ struct RootView: View {
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(Theme.paper, for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
         }
         .sheet(isPresented: $showHistory) {
             HistoryView(openSettings: {
                 showHistory = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showSettings = true }
+                openSettings()
             })
         }
         .sheet(isPresented: $showModels) { ModelLibraryView() }
-        .sheet(isPresented: $showSettings) { SettingsView() }
     }
 }
 
@@ -46,7 +64,6 @@ struct RootView: View {
 struct EnginePill: View {
     @Environment(AppState.self) private var state
     var openModels: () -> Void
-    var openSettings: () -> Void
 
     var body: some View {
         Menu {
@@ -95,7 +112,6 @@ struct EnginePill: View {
             }
             Divider()
             Button("Manage models", systemImage: "square.stack.3d.up", action: openModels)
-            Button("Settings", systemImage: "gearshape", action: openSettings)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: state.mode.icon)
@@ -110,10 +126,22 @@ struct EnginePill: View {
                     .foregroundStyle(Theme.inkSoft)
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Capsule().fill(Theme.sunk))
+            .legacyPillBackground()
             .frame(maxWidth: 220)
         }
         .disabled(state.isGenerating)
         .accessibilityLabel("Model: \(state.engineLabel). Tap to switch.")
+    }
+}
+
+extension View {
+    /// iOS 26 draws its own glass behind toolbar items, so only older systems get a filled pill.
+    @ViewBuilder
+    func legacyPillBackground() -> some View {
+        if #available(iOS 26.0, *) {
+            self
+        } else {
+            self.background(Capsule().fill(Theme.sunk))
+        }
     }
 }
