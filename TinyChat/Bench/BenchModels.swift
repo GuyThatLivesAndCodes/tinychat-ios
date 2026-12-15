@@ -47,7 +47,7 @@ enum CheckType: String, Codable, CaseIterable, Identifiable, Sendable {
         case .notContains: return "Passes if the reply matches none of these patterns. Good for catching the common wrong answer."
         case .exact: return "Passes if the whole reply (quotes trimmed) matches this regular expression, like ^YES[.!]?$"
         case .startsWith: return "Passes if the reply begins with this exact text (case ignored)."
-        case .wordCount: return "Counts words, ignoring list markers and punctuation."
+        case .wordCount: return "Counts words. Punctuation around a word is ignored."
         case .sentenceCount: return "Counts sentences split on . ! and ?"
         case .numberedItems: return "Counts lines that start with 1. or 1) style numbers."
         case .noUppercase: return "Passes if there isn't a single capital letter."

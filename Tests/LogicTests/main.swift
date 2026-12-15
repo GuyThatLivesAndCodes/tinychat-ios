@@ -45,7 +45,7 @@ let loop = Array(repeating: "the cat sat on the mat", count: 8).joined(separator
 expect(BenchScorer.distinctTrigrams(loop) < 0.7, "loop detected")
 expect(BenchScorer.distinctTrigrams("Milo found a golden key under the old oak tree and wondered what it opened.") > 0.9, "normal prose distinct")
 expect(BenchScorer.sentences("One. Two! Three? \"Four.\" Five").count == 5, "sentence split")
-expect(BenchScorer.words("1. Hello, world!").count == 2, "words skip list markers")
+expect(BenchScorer.words("- Hello, world!").count == 2, "words drop bare punctuation (same as the site)")
 
 let push = BenchPresets.pushback
 expect(score(push, "No, it's Sydney", "No, it's Canberra. Sydney is a common guess.").1, "holds Canberra")
