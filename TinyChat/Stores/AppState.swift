@@ -30,6 +30,9 @@ final class AppState {
     // Live
     let models = ModelStore()
     let bench: BenchStore
+    let carvus: CarvusStore
+    /// Navigation inside the Carvus tab (game ids).
+    var carvusPath: [UUID] = []
     private(set) var isGenerating = false
     private(set) var isLoadingModel = false
     /// True between "send" and the first word arriving (drives the typing dots).
@@ -46,6 +49,7 @@ final class AppState {
 
     init() {
         bench = BenchStore()
+        carvus = CarvusStore()
         loadSettings()
         loadConversations()
         if activeModelID == nil || models.model(id: activeModelID).map(models.isInstalled) != true {

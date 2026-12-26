@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum AppTab: Hashable { case chat, bench, settings }
+enum AppTab: Hashable { case chat, bench, carvus, settings }
 
 struct RootView: View {
     @Environment(AppState.self) private var state
@@ -14,6 +14,9 @@ struct RootView: View {
             BenchHomeView()
                 .tabItem { Label("Benchmark", systemImage: "gauge.with.dots.needle.67percent") }
                 .tag(AppTab.bench)
+            CarvusHomeView()
+                .tabItem { Label("Carvus", systemImage: "checkerboard.rectangle") }
+                .tag(AppTab.carvus)
             NavigationStack { SettingsView(embedded: true) }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)

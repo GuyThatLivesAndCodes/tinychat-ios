@@ -7,6 +7,9 @@ options:
 packages:
   LlamaBinary:
     path: Packages/LlamaBinary
+  onnxruntime:
+    url: https://github.com/microsoft/onnxruntime-swift-package-manager
+    from: "1.20.0"
 targets:
   TinyChat:
     type: application
@@ -16,6 +19,8 @@ targets:
     dependencies:
       - package: LlamaBinary
         product: LlamaBinary
+      - package: onnxruntime
+        product: onnxruntime
     settings:
       base:
         PRODUCT_NAME: TinyChat

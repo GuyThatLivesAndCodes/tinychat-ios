@@ -31,6 +31,11 @@ jobs:
           swiftc -O -o /tmp/logic-tests TinyChat/Models/Chat.swift TinyChat/Bench/BenchModels.swift TinyChat/Bench/BenchPresets.swift Tests/LogicTests/main.swift
           /tmp/logic-tests
 
+      - name: Chess tests (perft, SAN, game end, Carvus brain)
+        run: |
+          swiftc -O -o /tmp/chess-tests TinyChat/Chess/ChessCore.swift TinyChat/Chess/ChessGame.swift TinyChat/Chess/CarvusCodec.swift TinyChat/Chess/CarvusBrain.swift Tests/ChessTests/main.swift
+          /tmp/chess-tests Tests/ChessTests/test_vectors.json
+
       - name: Generate Xcode project
         run: |
           brew install xcodegen
@@ -58,6 +63,8 @@ jobs:
           ls -la "$APP" "$APP/Frameworks"
           test -f "$APP/Frameworks/llama.framework/llama" || { echo "llama.framework not embedded"; exit 1; }
           otool -L "$APP/TinyChat" | grep -i llama
+          test -f "$APP/carvus-sample.onnx" || { echo "Carvus model not bundled"; exit 1; }
+          ls -la "$APP/carvus-sample.onnx" "$APP/Assets.car"
           echo "Warnings in app sources: $(grep -c 'TinyChat/.*warning:' build.log || true)"
           grep 'TinyChat/.*warning:' build.log | sort -u | head -30 || true
 
