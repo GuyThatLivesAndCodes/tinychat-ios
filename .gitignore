@@ -7,3 +7,5 @@ Payload/
 .swiftpm/
 .build/
 xcuserdata/
+Packages/ORT/onnxruntime.xcframework/
+Packages/ORT/download/

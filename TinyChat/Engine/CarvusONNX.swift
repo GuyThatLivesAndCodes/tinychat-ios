@@ -1,5 +1,5 @@
 import Foundation
-import onnxruntime_objc
+import OnnxRuntimeBindings
 
 /// Runs a Carvus model file (format 1) with ONNX Runtime on the CPU.
 final class CarvusONNXEvaluator: PositionEvaluator, @unchecked Sendable {

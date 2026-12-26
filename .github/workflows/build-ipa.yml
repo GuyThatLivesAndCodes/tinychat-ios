@@ -36,6 +36,21 @@ jobs:
           swiftc -O -o /tmp/chess-tests TinyChat/Chess/ChessCore.swift TinyChat/Chess/ChessGame.swift TinyChat/Chess/CarvusCodec.swift TinyChat/Chess/CarvusBrain.swift Tests/ChessTests/main.swift
           /tmp/chess-tests Tests/ChessTests/test_vectors.json
 
+      - name: Download ONNX Runtime (official Microsoft iOS binary, for Carvus)
+        env:
+          ORT_VERSION: "1.24.2"
+        run: |
+          set -e
+          mkdir -p Packages/ORT/download
+          curl -fsSL --retry 3 -o Packages/ORT/download/ort.zip "https://download.onnxruntime.ai/pod-archive-onnxruntime-c-${ORT_VERSION}.zip"
+          shasum -a 256 Packages/ORT/download/ort.zip
+          unzip -q Packages/ORT/download/ort.zip -d Packages/ORT/download/x
+          find Packages/ORT/download/x -maxdepth 3 | head -20
+          XC=$(find Packages/ORT/download/x -name "onnxruntime.xcframework" -type d | head -1)
+          test -n "$XC"
+          mv "$XC" Packages/ORT/onnxruntime.xcframework
+          ls Packages/ORT/onnxruntime.xcframework
+
       - name: Generate Xcode project
         run: |
           brew install xcodegen
