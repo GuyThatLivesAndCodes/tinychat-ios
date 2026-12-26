@@ -77,6 +77,8 @@ struct CarvusGameView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity)
         .navigationTitle(g.title.isEmpty ? "vs Carvus" : g.title)
         .toolbar { toolbar(g) }
         .onChange(of: ply) { _, p in store.ensureAnalysis(gameID, focus: p) }
@@ -134,7 +136,8 @@ struct CarvusGameView: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, minHeight: 36)
         .padding(.horizontal, 12)
-        .glassCapsule(interactive: false)
+        .padding(.vertical, 2)
+        .glassCard(cornerRadius: 18)
         .animation(.snappy, value: g.moves.count)
     }
 

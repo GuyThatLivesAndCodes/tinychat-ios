@@ -36,19 +36,19 @@ jobs:
           swiftc -O -o /tmp/chess-tests TinyChat/Chess/ChessCore.swift TinyChat/Chess/ChessGame.swift TinyChat/Chess/CarvusCodec.swift TinyChat/Chess/CarvusBrain.swift Tests/ChessTests/main.swift
           /tmp/chess-tests Tests/ChessTests/test_vectors.json
 
-      - name: Download ONNX Runtime (official Microsoft iOS binary, for Carvus)
+      - name: Download ONNX Runtime (official Microsoft NuGet package, iOS xcframework, for Carvus)
         env:
           ORT_VERSION: "1.24.2"
+          ORT_SHA256: "782564d3d68e87269ea1812cc94710ad06fe014faf093f01a6f89d0bd58719d3"
         run: |
           set -e
           mkdir -p Packages/ORT/download
-          curl -fsSL --retry 3 -o Packages/ORT/download/ort.zip "https://download.onnxruntime.ai/pod-archive-onnxruntime-c-${ORT_VERSION}.zip"
-          shasum -a 256 Packages/ORT/download/ort.zip
-          unzip -q Packages/ORT/download/ort.zip -d Packages/ORT/download/x
-          find Packages/ORT/download/x -maxdepth 3 | head -20
-          XC=$(find Packages/ORT/download/x -name "onnxruntime.xcframework" -type d | head -1)
-          test -n "$XC"
-          mv "$XC" Packages/ORT/onnxruntime.xcframework
+          curl -fsSL --retry 3 -o Packages/ORT/download/ort.nupkg "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ORT_VERSION}/microsoft.ml.onnxruntime.${ORT_VERSION}.nupkg"
+          echo "${ORT_SHA256}  Packages/ORT/download/ort.nupkg" | shasum -a 256 -c -
+          unzip -q -o Packages/ORT/download/ort.nupkg runtimes/ios/native/onnxruntime.xcframework.zip -d Packages/ORT/download
+          unzip -q -o Packages/ORT/download/runtimes/ios/native/onnxruntime.xcframework.zip -d Packages/ORT/download/x
+          rm -rf Packages/ORT/onnxruntime.xcframework
+          mv Packages/ORT/download/x/onnxruntime.xcframework Packages/ORT/onnxruntime.xcframework
           ls Packages/ORT/onnxruntime.xcframework
 
       - name: Generate Xcode project
