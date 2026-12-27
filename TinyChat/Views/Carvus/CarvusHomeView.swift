@@ -660,13 +660,13 @@ struct ModelSection: View {
             if let e = m.error { Text(e).font(.footnote).foregroundStyle(Theme.warn) }
             Button { importing = true } label: { Label("Load a newer model (.onnx)", systemImage: "square.and.arrow.down") }
             if m.source == .imported {
-                Button(role: .destructive) { store.useBundledModel() } label: { Label("Go back to the sample", systemImage: "arrow.uturn.backward") }
+                Button(role: .destructive) { store.useBundledModel() } label: { Label("Go back to the built-in Carvus v1", systemImage: "arrow.uturn.backward") }
             }
             LabeledContent("Stockfish", value: "Not on the phone")
         } header: {
             Text("Engine")
         } footer: {
-            Text("Carvus runs fully on this phone. Drop in carvus-v1.onnx when training finishes and it takes over; saved games keep their ratings.")
+            Text("Carvus runs fully on this phone. Carvus v1 is built in. Load a newer .onnx here when one is trained; saved games keep their ratings.")
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .item]) { result in
             if case .success(let url) = result { store.importModel(from: url) }

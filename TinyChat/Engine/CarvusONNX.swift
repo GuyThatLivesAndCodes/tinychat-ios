@@ -73,7 +73,7 @@ struct CarvusModelInfo: Equatable {
 }
 
 enum CarvusModelFiles {
-    static let bundledName = "carvus-sample"
+    static let bundledName = "carvus-v1"
 
     /// Imported models replace the bundled sample.
     static var importedURL: URL {
@@ -85,9 +85,21 @@ enum CarvusModelFiles {
 
     static var bundledURL: URL? { Bundle.main.url(forResource: bundledName, withExtension: "onnx") }
 
-    /// From test_vectors.json: FEN, expected top move and its probability, and the value for the side to move.
-    /// Only the sample's numbers are known; a newly trained model is checked for shape and legality instead.
-    static let sampleVectors: [(fen: String, top: String, prob: Double, value: Double)] = [
+    /// Reference numbers from the Carvus thread's test vectors: FEN, top move, its probability, value for the side to move.
+    typealias Vector = (fen: String, top: String, prob: Double, value: Double)
+    static let v1Vectors: [Vector] = [
+        ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "e2e4", 0.6362, 0.51684),
+        ("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "g1f3", 0.6926, 0.5186),
+        ("r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3", "f8c5", 0.3333, 0.47894),
+        ("rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3", "d2d4", 0.5482, 0.53124),
+        ("r3k2r/pppq1ppp/2npbn2/2b1p3/2B1P3/2NPBN2/PPPQ1PPP/R3K2R w KQkq - 6 8", "c4e6", 0.2301, 0.52343),
+        ("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "d1d8", 0.7241, 0.99232),
+        ("8/P7/8/8/8/8/6kp/K7 w - - 0 1", "a7a8q", 0.9795, 0.79612),
+        ("8/8/8/4k3/8/8/2p5/4K3 b - - 0 1", "c2c1q", 0.9197, 0.99786),
+        ("r1b1k2r/ppppqppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQ1RK1 b kq - 7 6", "e8g8", 0.4156, 0.46569),
+        ("4r1k1/pp3ppp/8/3q4/8/1P3Q2/P4PPP/4R1K1 w - - 0 25", "e1e8", 0.9082, 0.95141),
+    ]
+    static let sampleVectors: [Vector] = [
         ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "e2e4", 0.6911, 0.52973),
         ("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "g1f3", 0.6244, 0.52764),
         ("r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3", "f8c5", 0.3524, 0.50779),
@@ -100,25 +112,25 @@ enum CarvusModelFiles {
         ("4r1k1/pp3ppp/8/3q4/8/1P3Q2/P4PPP/4R1K1 w - - 0 25", "f3d5", 0.968, 0.64104),
     ]
 
-    /// Runs the test positions. For the sample: top move, probability and value within 0.002.
-    static func selfTest(_ e: PositionEvaluator, isSample: Bool) -> CarvusModelInfo.CheckResult {
-        let positions = sampleVectors.compactMap { Position(fen: $0.fen) }
+    /// Runs the test positions. A model that matches a known set (v1 or the sample) within 0.002 passes fully.
+    /// Other files (a newer training run) only need the right shapes and legal-move probabilities, unless `strict`.
+    static func selfTest(_ e: PositionEvaluator, strict: Bool) -> CarvusModelInfo.CheckResult {
+        let fens = v1Vectors.map(\.fen)
+        let positions = fens.compactMap { Position(fen: $0) }
         guard let outs = try? e.evaluate(positions), outs.count == positions.count else { return .failed("The model didn't run.") }
-        var passed = 0
-        for (i, v) in sampleVectors.enumerated() {
-            let o = outs[i]
+        for (i, o) in outs.enumerated() {
             let legal = Set(positions[i].legalMoves())
-            guard Set(o.moveProbs.keys) == legal, abs(o.moveProbs.values.reduce(0, +) - 1) < 1e-3 else {
+            guard Set(o.moveProbs.keys) == legal, abs(o.moveProbs.values.reduce(0, +) - 1) < 1e-3, (0...1).contains(o.win) else {
                 return .failed("Move probabilities don't line up with the legal moves.")
             }
-            if isSample {
-                guard let top = o.moveProbs.max(by: { $0.value < $1.value }), top.key.uci == v.top,
-                      abs(top.value - v.prob) < 0.002, abs(o.win - v.value) < 0.002 else {
-                    return .failed("Position \(i + 1) doesn't match the reference numbers.")
-                }
-            }
-            passed += 1
         }
-        return .passed(passed)
+        func matches(_ set: [Vector]) -> Bool {
+            set.enumerated().allSatisfy { i, v in
+                guard i < fens.count, v.fen == fens[i], let top = outs[i].moveProbs.max(by: { $0.value < $1.value }) else { return false }
+                return top.key.uci == v.top && abs(top.value - v.prob) < 0.002 && abs(outs[i].win - v.value) < 0.002
+            }
+        }
+        if matches(v1Vectors) || matches(sampleVectors) { return .passed(positions.count) }
+        return strict ? .failed("The numbers don't match the reference test positions.") : .passed(positions.count)
     }
 }

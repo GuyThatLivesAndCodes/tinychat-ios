@@ -78,8 +78,8 @@ jobs:
           ls -la "$APP" "$APP/Frameworks"
           test -f "$APP/Frameworks/llama.framework/llama" || { echo "llama.framework not embedded"; exit 1; }
           otool -L "$APP/TinyChat" | grep -i llama
-          test -f "$APP/carvus-sample.onnx" || { echo "Carvus model not bundled"; exit 1; }
-          ls -la "$APP/carvus-sample.onnx" "$APP/Assets.car"
+          test -f "$APP/carvus-v1.onnx" || { echo "Carvus model not bundled"; exit 1; }
+          ls -la "$APP/carvus-v1.onnx" "$APP/Assets.car"
           echo "Warnings in app sources: $(grep -c 'TinyChat/.*warning:' build.log || true)"
           grep 'TinyChat/.*warning:' build.log | sort -u | head -30 || true
 

@@ -584,7 +584,7 @@ final class CarvusStore {
             if let v = s.version { m["version"] = v }
             d["model"] = m
         } else if d["model"] == nil {
-            d["model"] = ["file": "carvus-sample.onnx", "name": "Carvus (on iPhone)", "version": model.source == .imported ? model.fileName : "sample"]
+            d["model"] = ["file": model.source == .imported ? model.fileName : "carvus-v1.onnx", "name": "Carvus (on iPhone)", "version": model.source == .imported ? "imported" : "v1"]
         }
         var settings = d["settings"] as? [String: Any] ?? [:]
         settings["color"] = g.settings.playerColor == .white ? "w" : "b"
@@ -684,15 +684,15 @@ final class CarvusStore {
         if fm.fileExists(atPath: imported.path) {
             tries.append((imported, .imported, UserDefaults.standard.string(forKey: "carvus.modelName") ?? "carvus.onnx"))
         }
-        if let b = CarvusModelFiles.bundledURL { tries.append((b, .bundled, "carvus-sample.onnx")) }
+        if let b = CarvusModelFiles.bundledURL { tries.append((b, .bundled, "carvus-v1.onnx")) }
         var lastError: String?
         for (url, source, fileName) in tries {
             do {
-                let e = try CarvusONNXEvaluator(modelURL: url, name: source == .bundled ? "Carvus (sample model)" : "Carvus (\(fileName))")
+                let e = try CarvusONNXEvaluator(modelURL: url, name: source == .bundled ? "Carvus v1" : "Carvus (\(fileName))")
                 brain = CarvusBrain(evaluator: e)
                 let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
                 model = CarvusModelInfo(source: source, fileName: fileName, sizeBytes: size, check: nil, error: lastError)
-                runSelfTest(e, isSample: source == .bundled)
+                runSelfTest(e, strict: source == .bundled)
                 return
             } catch {
                 lastError = "\(fileName) didn't load: \(error.localizedDescription)"
@@ -702,9 +702,9 @@ final class CarvusStore {
         model = CarvusModelInfo(source: .none, fileName: "", sizeBytes: 0, check: nil, error: lastError)
     }
 
-    private func runSelfTest(_ e: PositionEvaluator, isSample: Bool) {
+    private func runSelfTest(_ e: PositionEvaluator, strict: Bool) {
         Task.detached(priority: .utility) {
-            let result = CarvusModelFiles.selfTest(e, isSample: isSample)
+            let result = CarvusModelFiles.selfTest(e, strict: strict)
             await MainActor.run { self.model.check = result }
         }
     }
@@ -720,7 +720,7 @@ final class CarvusStore {
             try FileManager.default.copyItem(at: url, to: tmp)
             // Make sure it loads before it replaces anything.
             let e = try CarvusONNXEvaluator(modelURL: tmp, name: "check")
-            if case .failed(let why) = CarvusModelFiles.selfTest(e, isSample: false) { throw NSError(domain: "Carvus", code: 1, userInfo: [NSLocalizedDescriptionKey: why]) }
+            if case .failed(let why) = CarvusModelFiles.selfTest(e, strict: false) { throw NSError(domain: "Carvus", code: 1, userInfo: [NSLocalizedDescriptionKey: why]) }
             try? FileManager.default.removeItem(at: dest)
             try FileManager.default.moveItem(at: tmp, to: dest)
             UserDefaults.standard.set(url.lastPathComponent, forKey: "carvus.modelName")
