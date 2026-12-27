@@ -12,6 +12,32 @@ struct RemoteModel: Identifiable, Codable, Hashable, Sendable {
     var id: String
     var name: String
     var sizeBytes: Int64?
+    // From the website's app config (nil when the list came from /v1/models).
+    var file: String?
+    var tagline: String?
+    var sizeText: String?
+    var featured: Bool?
+    var legacy: Bool?
+    var search: Bool?
+    var effort: Bool?
+    var state: String?
+
+    init(id: String, name: String, sizeBytes: Int64? = nil) {
+        self.id = id; self.name = name; self.sizeBytes = sizeBytes
+    }
+
+    init(site m: SiteChatModel) {
+        id = m.file.hasSuffix(".gguf") ? String(m.file.dropLast(5)) : m.file
+        name = m.name
+        file = m.file
+        tagline = m.tagline
+        sizeText = m.size
+        featured = m.featured
+        legacy = m.legacy
+        search = m.search
+        effort = m.effort
+        state = m.state
+    }
 }
 
 struct RemoteConfig: Codable, Equatable, Sendable {

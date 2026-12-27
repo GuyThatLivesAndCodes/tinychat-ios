@@ -114,7 +114,11 @@ struct CarvusGameView: View {
     private func statusLine(_ g: ChessGameRecord, ply: Int, live: Bool) -> some View {
         Group {
             if let error = store.engineError, live {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.warn)
+                Button { store.retryCarvus(gameID) } label: {
+                    Label(error + " Tap to try again.", systemImage: "exclamationmark.triangle")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.warn)
             } else if !live {
                 Button { withAnimation(.snappy) { viewPly = nil } } label: {
                     Label(g.isFinished ? "Reviewing move \(ply) of \(g.moves.count)" : "Back to the game", systemImage: g.isFinished ? "eye" : "arrow.uturn.forward")
@@ -264,6 +268,7 @@ struct PlayerRow: View {
     var rating: String?
 
     private var isPlayer: Bool { color == game.settings.playerColor }
+    private var lastThink: Double? { game.thinkMs.last(where: { $0 != nil }) ?? nil }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -283,6 +288,10 @@ struct PlayerRow: View {
                     Text(isPlayer ? "You" : "Carvus").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
                     if let rating {
                         Text(rating).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.ember)
+                    }
+                    if !isPlayer, let ms = lastThink {
+                        Text("thought for \(ms < 1000 ? "\(Int(ms)) ms" : String(format: "%.1f s", ms / 1000))")
+                            .font(.caption2.monospacedDigit()).foregroundStyle(Theme.inkSoft)
                     }
                 }
                 captured

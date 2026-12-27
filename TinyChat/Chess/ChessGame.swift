@@ -71,12 +71,22 @@ struct PosEval: Codable, Hashable, Sendable {
     var legalCount: Int
 }
 
+/// A Carvus version on the website, playing from the server instead of this phone.
+struct CarvusServerModel: Codable, Hashable, Sendable {
+    var file: String
+    var name: String
+    var version: String?
+}
+
 struct CarvusGameSettings: Codable, Hashable, Sendable {
     /// Winning chance Carvus aims for (0.5 = dead level). PC default is 0.58.
     var target: Double = 0.58
     /// From this full move on, Carvus plays to win. nil = never.
     var playToWinFrom: Int?
     var playerColor: PieceColor = .white
+    /// nil = Carvus runs on this phone.
+    var server: CarvusServerModel?
+    var temperature = 0.7
 }
 
 /// One saved game. Everything needed to replay, review and re-rate it.
@@ -110,6 +120,17 @@ struct ChessGameRecord: Codable, Identifiable, Hashable, Sendable {
     var accuracyCarvus: Double?
     /// Your moves that counted toward accuracy (forced moves skipped).
     var playerMovesRated = 0
+    // Saved-games library on the website (shared with guythatlives.net).
+    /// When each move was made (ms since 1970).
+    var times: [Double] = []
+    /// How long Carvus thought for each of its moves (nil for yours).
+    var thinkMs: [Double?] = []
+    var takebacks = 0
+    var star = false
+    /// Changed here and not yet saved to your account.
+    var needsUpload = true
+    /// The website's copy as last saved, so fields this app doesn't know are sent back untouched.
+    var serverRaw: Data?
 
     var isFinished: Bool { result != nil }
     var moveCount: Int { (moves.count + 1) / 2 }

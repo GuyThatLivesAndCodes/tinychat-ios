@@ -15,7 +15,7 @@ struct RootView: View {
                 .tabItem { Label("Benchmark", systemImage: "gauge.with.dots.needle.67percent") }
                 .tag(AppTab.bench)
             CarvusHomeView()
-                .tabItem { Label("Carvus", systemImage: "checkerboard.rectangle") }
+                .tabItem { Label("Games", systemImage: "checkerboard.rectangle") }
                 .tag(AppTab.carvus)
             NavigationStack { SettingsView(embedded: true) }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
@@ -87,7 +87,7 @@ struct EnginePill: View {
                     }
                 }
             }
-            Section("Online") {
+            Section(state.account.isSignedIn ? "Online · saved to your account" : "Online") {
                 if state.remoteModels.isEmpty {
                     Button {
                         state.mode = .online
@@ -99,23 +99,56 @@ struct EnginePill: View {
                         }
                     }
                 } else {
-                    ForEach(state.remoteModels) { m in
-                        Button {
-                            state.remote.model = m.id
-                            state.mode = .online
-                        } label: {
-                            if state.mode == .online && state.remote.model == m.id {
-                                Label(m.name, systemImage: "checkmark")
-                            } else {
-                                Text(m.name)
-                            }
-                        }
+                    ForEach(state.remoteModels.filter { $0.legacy != true }) { m in remoteButton(m) }
+                    let legacy = state.remoteModels.filter { $0.legacy == true }
+                    if !legacy.isEmpty {
+                        Menu("Older models") { ForEach(legacy) { m in remoteButton(m) } }
+                    }
+                }
+            }
+            if state.mode == .online, let m = state.remoteModel, m.search == true || m.effort == true {
+                Section("This model") {
+                    if m.search == true {
+                        Toggle(isOn: Bindable(state).searchOn) { Label("Look things up", systemImage: "magnifyingglass") }
+                    }
+                    if m.effort == true, let efforts = state.account.config?.chat.efforts, !efforts.isEmpty {
+                        Picker(selection: Bindable(state).effort) {
+                            Text("Default").tag(String?.none)
+                            ForEach(efforts, id: \.self) { Text($0.capitalized).tag(String?.some($0)) }
+                        } label: { Label("Thinking effort", systemImage: "brain") }
                     }
                 }
             }
             Divider()
             Button("Manage models", systemImage: "square.stack.3d.up", action: openModels)
         } label: {
+            pillLabel
+        }
+        .disabled(state.isGenerating)
+        .accessibilityLabel("Model: \(state.engineLabel). Tap to switch.")
+    }
+
+    private func remoteButton(_ m: RemoteModel) -> some View {
+        Button {
+            state.remote.model = m.id
+            state.mode = .online
+            // An unloaded website model loads by itself, but starting early saves a few seconds.
+            if m.state == "unloaded", let file = m.file, state.account.isSignedIn {
+                let client = state.account.client
+                Task { _ = try? await client.json("/api/models/load", method: "POST", body: ["model": file], retry: false) }
+            }
+        } label: {
+            if state.mode == .online && state.remote.model == m.id {
+                Label(m.name, systemImage: "checkmark")
+            } else if let t = m.tagline, !t.isEmpty {
+                Text("\(m.name) · \(t)")
+            } else {
+                Text(m.name)
+            }
+        }
+    }
+
+    private var pillLabel: some View {
             HStack(spacing: 6) {
                 Image(systemName: state.mode.icon)
                     .font(.caption.weight(.semibold))
@@ -131,9 +164,6 @@ struct EnginePill: View {
             .padding(.horizontal, 12).padding(.vertical, 6)
             .legacyPillBackground()
             .frame(maxWidth: 220)
-        }
-        .disabled(state.isGenerating)
-        .accessibilityLabel("Model: \(state.engineLabel). Tap to switch.")
     }
 }
 

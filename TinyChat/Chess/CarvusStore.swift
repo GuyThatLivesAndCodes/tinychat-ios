@@ -28,6 +28,18 @@ struct CarvusPrefs: Codable, Equatable {
     var color: ColorChoice = .white
     var showEval = true
     var showRatings = true
+    /// Play the website's Carvus (by file name) instead of the one on this phone. nil = this phone.
+    var serverModelFile: String?
+}
+
+/// A game in your website library that this app shows but doesn't play natively (Dropline, Liar's Dice…).
+struct OtherGame: Identifiable, Hashable {
+    var id: String
+    var game: String
+    var title: String
+    var result: String?
+    var updated: Date
+    var star: Bool
 }
 
 /// Your games against Carvus: play, save, notes, ratings.
@@ -45,6 +57,16 @@ final class CarvusStore {
     private(set) var model: CarvusModelInfo = .none
 
     struct LiveAnalysis: Equatable { var gameID: UUID; var index: Int; var line: AnalysisLine }
+
+    /// Your website account (set by AppState). Games sync when you're signed in.
+    @ObservationIgnored weak var account: AccountStore?
+    private(set) var otherGames: [OtherGame] = []
+    private(set) var syncStatus: SyncStatus = .idle
+    /// How long Carvus took on its last move (ms), for "Thought for …".
+    private(set) var lastThinkMs: Double?
+    enum SyncStatus: Equatable { case idle, syncing, ok(Date), failed(String) }
+    @ObservationIgnored private var pendingDeletes: Set<String> = []
+    @ObservationIgnored private var uploadTasks: [UUID: Task<Void, Never>] = [:]
 
     @ObservationIgnored private(set) var brain = CarvusBrain(evaluator: ClassicEvaluator())
     @ObservationIgnored private var moveToken = 0
@@ -130,8 +152,14 @@ final class CarvusStore {
         case .random: color = Bool.random() ? .white : .black
         }
         g.settings = CarvusGameSettings(target: prefs.target, playToWinFrom: prefs.playToWinFrom, playerColor: color)
-        g.engineName = engineName
+        if let file = prefs.serverModelFile, let m = serverChessModels.first(where: { $0.file == file }), account?.isSignedIn == true {
+            g.settings.server = CarvusServerModel(file: m.file, name: m.name, version: m.version)
+            g.engineName = m.name + " (website)"
+        } else {
+            g.engineName = engineName
+        }
         games.insert(g, at: 0)
+        touch(0)
         enqueue(g.id, 0)
         resumeIfNeeded(g.id)
         return g.id
@@ -162,7 +190,9 @@ final class CarvusStore {
             if !games[i].ratings.isEmpty { games[i].ratings.removeLast() }
             if moverWasPlayer { break }
         }
-        games[i].updatedAt = Date()
+        games[i].takebacks += 1
+        trimParallel(i)
+        touch(i)
         if games[i].posEvals.count > games[i].moves.count + 1 { games[i].posEvals.removeLast(games[i].posEvals.count - games[i].moves.count - 1) }
         dropJobs(for: id, from: games[i].moves.count + 1)
         resumeIfNeeded(id)
@@ -174,27 +204,40 @@ final class CarvusStore {
         if thinkingGameID == id { thinkingGameID = nil }
         games[i].result = games[i].settings.playerColor == .white ? .blackWins : .whiteWins
         games[i].reason = .resigned
-        games[i].updatedAt = Date()
         recompute(i)
+        touch(i)
     }
 
     // MARK: Saved games
 
     func rename(_ id: UUID, to title: String) {
         guard let i = index(id) else { return }
-        games[i].title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard games[i].title != t else { return }
+        games[i].title = t
+        touch(i)
+    }
+
+    func toggleStar(_ id: UUID) {
+        guard let i = index(id) else { return }
+        games[i].star.toggle()
+        touch(i)
     }
 
     func setNotes(_ id: UUID, _ notes: String) {
         guard let i = index(id), games[i].notes != notes else { return }
         games[i].notes = notes
+        touch(i)
     }
 
     func delete(_ id: UUID) {
         if thinkingGameID == id { moveToken += 1; thinkingGameID = nil }
         dropJobs(for: id, from: 0)
+        let wasSynced = game(id)?.serverRaw != nil
         games.removeAll { $0.id == id }
         cache[id] = nil
+        uploadTasks[id]?.cancel()
+        if wasSynced || account?.isSignedIn == true { deleteOnServer([id.uuidString.lowercased()]) }
     }
 
     // MARK: Analysis (eval bar, ratings, Elo)
@@ -269,14 +312,26 @@ final class CarvusStore {
 
     // MARK: Internals
 
-    private func append(_ m: Move, at i: Int, from p: Position) {
+    private func append(_ m: Move, at i: Int, from p: Position, thinkMs: Double? = nil) {
         let ply = games[i].moves.count
+        trimParallel(i)
+        games[i].times.append(Date().timeIntervalSince1970 * 1000)
+        games[i].thinkMs.append(thinkMs)
         while games[i].ratings.count < ply { games[i].ratings.append(nil) }
         games[i].moves.append(m.uci)
         games[i].sans.append(p.san(m))
         games[i].ratings.append(nil)
-        games[i].updatedAt = Date()
+        touch(i)
         enqueue(games[i].id, ply + 1)
+    }
+
+    /// Keeps per-move arrays the same length as the moves.
+    private func trimParallel(_ i: Int) {
+        let n = games[i].moves.count
+        if games[i].times.count > n { games[i].times.removeLast(games[i].times.count - n) }
+        if games[i].thinkMs.count > n { games[i].thinkMs.removeLast(games[i].thinkMs.count - n) }
+        while games[i].times.count < n { games[i].times.append(games[i].times.last ?? games[i].createdAt.timeIntervalSince1970 * 1000) }
+        while games[i].thinkMs.count < n { games[i].thinkMs.append(nil) }
     }
 
     @discardableResult
@@ -285,6 +340,7 @@ final class CarvusStore {
         games[i].result = end.0
         games[i].reason = end.1
         recompute(i)
+        touch(i)
         return true
     }
 
@@ -331,27 +387,291 @@ final class CarvusStore {
         thinkingGameID = id
         engineError = nil
         let settings = games[i].settings, count = games[i].moves.count, brain = brain
+        let startFEN = games[i].startFEN, uciMoves = games[i].moves
+        let client = account?.client
         Task.detached(priority: .userInitiated) {
             let start = Date()
-            let pick = try? brain.pickMove(history: history, settings: settings).move
+            var pick: Move?
+            var ms: Double?
+            var failure: String?
+            if let server = settings.server {
+                // The website's Carvus plays this move.
+                do {
+                    let r = try await Self.serverMove(client: client, model: server, settings: settings, startFEN: startFEN, moves: uciMoves)
+                    pick = r.0; ms = r.1
+                } catch {
+                    failure = (error as? SiteError)?.message ?? error.localizedDescription
+                }
+            } else {
+                pick = try? brain.pickMove(history: history, settings: settings).move
+                ms = Date().timeIntervalSince(start) * 1000
+            }
             // A short, human pause so moves don't snap back instantly.
             let wait = 0.5 + Double.random(in: 0...0.45) - Date().timeIntervalSince(start)
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-            await self.carvusPicked(pick, token: token, id: id, count: count)
+            await self.carvusPicked(pick, token: token, id: id, count: count, thinkMs: ms, failure: failure)
         }
     }
 
-    private func carvusPicked(_ m: Move?, token: Int, id: UUID, count: Int) {
+    /// POST /api/app/games/move. 503 = busy: retried a few times.
+    nonisolated private static func serverMove(client: SiteClient?, model: CarvusServerModel, settings: CarvusGameSettings,
+                                               startFEN: String, moves: [String]) async throws -> (Move, Double?) {
+        guard let client, client.token != nil else { throw SiteError(status: 401, message: "Sign in to play the website's Carvus.") }
+        var body: [String: Any] = ["game": "chess", "moves": moves, "model": model.file,
+                                   "target": Int((settings.target * 100).rounded()), "temperature": settings.temperature,
+                                   "winFromMove": settings.playToWinFrom ?? 0]
+        if startFEN != Position.startFEN { body["startFen"] = startFEN }
+        for attempt in 0..<4 {
+            do {
+                let obj = try await client.json("/api/app/games/move", method: "POST", body: body, retry: false)
+                guard let mv = obj["move"] as? [String: Any], let uci = mv["uci"] as? String, let m = Move(uci: uci) else {
+                    throw SiteError(status: 0, message: "The website's Carvus didn't send a move.")
+                }
+                return (m, obj["ms"] as? Double)
+            } catch let e as SiteError where e.status == 503 && attempt < 3 {
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+        throw SiteError(status: 503, message: "The website is busy. Try again in a few seconds.")
+    }
+
+    private func carvusPicked(_ m: Move?, token: Int, id: UUID, count: Int, thinkMs: Double?, failure: String?) {
         guard token == moveToken else { return }
         thinkingGameID = nil
         guard let i = index(id), !games[i].isFinished, games[i].moves.count == count,
               let p = positions(id).last else { return }
         guard let m, p.legalMoves().contains(m) else {
-            engineError = "Carvus couldn't find a move. Try taking back or starting over."
+            engineError = failure ?? "Carvus couldn't find a move. Try taking back or starting over."
             return
         }
-        append(m, at: i, from: p)
+        lastThinkMs = thinkMs
+        append(m, at: i, from: p, thinkMs: thinkMs)
         checkEnd(id)
+    }
+
+    /// Retries Carvus's move after an error (e.g. the website was busy).
+    func retryCarvus(_ id: UUID) {
+        engineError = nil
+        resumeIfNeeded(id)
+    }
+
+    // MARK: Website library (shared with guythatlives.net)
+
+    /// Chess versions the website can play, from its config.
+    var serverChessModels: [SiteGameModel] {
+        guard let c = account?.config?.chess, c.ready, c.serverMoves != false else { return [] }
+        return c.models ?? []
+    }
+
+    /// Marks a game changed and saves it to your account shortly after.
+    private func touch(_ i: Int) {
+        games[i].updatedAt = Date()
+        games[i].needsUpload = true
+        scheduleUpload(games[i].id)
+    }
+
+    private func scheduleUpload(_ id: UUID) {
+        guard account?.isSignedIn == true else { return }
+        uploadTasks[id]?.cancel()
+        uploadTasks[id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if Task.isCancelled { return }
+            await self?.upload(id)
+        }
+    }
+
+    func syncNow() {
+        Task { await sync() }
+    }
+
+    /// Pulls the library, adopts newer copies, then saves anything changed here.
+    func sync() async {
+        guard let account, account.isSignedIn else { otherGames = []; syncStatus = .idle; return }
+        guard syncStatus != .syncing else { return }
+        syncStatus = .syncing
+        let client = account.client
+        do {
+            if !pendingDeletes.isEmpty {
+                let ids = Array(pendingDeletes)
+                _ = try await client.json("/api/chess/delete", method: "POST", body: ["ids": ids])
+                pendingDeletes.subtract(ids)
+                scheduleSave()
+            }
+            let obj = try await client.json("/api/chess/games")
+            let list = obj["games"] as? [[String: Any]] ?? []
+            var others: [OtherGame] = []
+            var serverChess: Set<UUID> = []
+            for s in list {
+                guard let sid = s["id"] as? String else { continue }
+                let kind = (s["game"] as? String) ?? "chess"
+                let updated = (s["updated"] as? Double) ?? 0
+                if kind != "chess" {
+                    others.append(OtherGame(id: sid, game: kind, title: (s["title"] as? String) ?? "",
+                                            result: s["result"] as? String,
+                                            updated: Date(timeIntervalSince1970: updated / 1000), star: s["star"] as? Bool ?? false))
+                    continue
+                }
+                guard let uuid = UUID(uuidString: sid) else { continue }
+                serverChess.insert(uuid)
+                let local = game(uuid)
+                let localMs = (local?.updatedAt.timeIntervalSince1970 ?? 0) * 1000
+                if local == nil || updated > localMs + 1 {
+                    let full = try await client.json("/api/chess/game?id=\(sid)")
+                    if let raw = full["game"] as? [String: Any] { adoptServer(raw) }
+                }
+            }
+            // Deleted on another device: drop local copies that were synced before.
+            for g in games where g.serverRaw != nil && !serverChess.contains(g.id) && !g.needsUpload {
+                games.removeAll { $0.id == g.id }
+                cache[g.id] = nil
+            }
+            otherGames = others.sorted { $0.updated > $1.updated }
+            for g in games where g.needsUpload { await upload(g.id) }
+            syncStatus = .ok(Date())
+        } catch {
+            account.handle(error)
+            syncStatus = .failed((error as? SiteError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func upload(_ id: UUID) async {
+        guard let account, account.isSignedIn, let g = game(id) else { return }
+        let dict = serverDict(g)
+        do {
+            _ = try await account.client.json("/api/chess/save", method: "POST", body: ["game": dict])
+            guard let i = index(id), games[i].updatedAt == g.updatedAt else { return }
+            games[i].needsUpload = false
+            games[i].serverRaw = try? JSONSerialization.data(withJSONObject: dict)
+        } catch let e as SiteError where e.status == 409 && (e.body["stale"] as? Bool == true) {
+            // The website has a newer copy: use that one.
+            if let newer = e.body["game"] as? [String: Any] { adoptServer(newer) }
+        } catch let e as SiteError where e.status == 410 {
+            games.removeAll { $0.id == id }
+            cache[id] = nil
+        } catch {
+            account.handle(error)
+        }
+    }
+
+    private func deleteOnServer(_ ids: [String]) {
+        pendingDeletes.formUnion(ids)
+        scheduleSave()
+        guard let account, account.isSignedIn else { return }
+        Task {
+            do {
+                _ = try await account.client.json("/api/chess/delete", method: "POST", body: ["ids": ids])
+                pendingDeletes.subtract(ids)
+                scheduleSave()
+            } catch { account.handle(error) }
+        }
+    }
+
+    /// Deletes a Dropline / Liar's Dice / … game from your library.
+    func deleteOther(_ g: OtherGame) {
+        otherGames.removeAll { $0.id == g.id }
+        deleteOnServer([g.id])
+    }
+
+    /// The website's chess game format (APP_API.md "Saved games"), merged over its last copy so nothing is lost.
+    private func serverDict(_ g: ChessGameRecord) -> [String: Any] {
+        var d = (g.serverRaw.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+        let pos = g.positions()
+        let ms: (Date) -> Double = { ($0.timeIntervalSince1970 * 1000).rounded() }
+        d["id"] = g.id.uuidString.lowercased()
+        d["source"] = d["source"] ?? "play"
+        if let s = g.settings.server {
+            var m: [String: Any] = ["file": s.file, "name": s.name]
+            if let v = s.version { m["version"] = v }
+            d["model"] = m
+        } else if d["model"] == nil {
+            d["model"] = ["file": "carvus-sample.onnx", "name": "Carvus (on iPhone)", "version": model.source == .imported ? model.fileName : "sample"]
+        }
+        var settings = d["settings"] as? [String: Any] ?? [:]
+        settings["color"] = g.settings.playerColor == .white ? "w" : "b"
+        settings["target"] = Int((g.settings.target * 100).rounded())
+        settings["winFromMove"] = g.settings.playToWinFrom ?? 0
+        settings["judge"] = settings["judge"] ?? "own"
+        settings["temperature"] = g.settings.temperature
+        d["settings"] = settings
+        d["startFen"] = g.startFEN
+        d["finalFen"] = pos.last?.fen ?? g.startFEN
+        d["moves"] = g.moves
+        d["sans"] = g.sans
+        d["times"] = g.moves.indices.map { $0 < g.times.count ? g.times[$0] : ms(g.updatedAt) }
+        d["thinkMs"] = g.moves.indices.map { i -> Any in (i < g.thinkMs.count ? g.thinkMs[i] : nil).map { $0 as Any } ?? NSNull() }
+        d["legal"] = g.moves.indices.map { $0 < pos.count ? pos[$0].legalMoves().count : 0 }
+        switch g.result {
+        case .whiteWins: d["result"] = "1-0"
+        case .blackWins: d["result"] = "0-1"
+        case .draw: d["result"] = "1/2-1/2"
+        case nil: d["result"] = "*"
+        }
+        let endings: [EndReason: String] = [.checkmate: "checkmate", .resigned: "resignation", .stalemate: "stalemate",
+                                            .repetition: "repetition", .fiftyMove: "fifty", .insufficient: "material"]
+        d["ending"] = g.reason.flatMap { endings[$0] } ?? NSNull()
+        d["takebacks"] = g.takebacks
+        d["created"] = ms(g.createdAt)
+        d["updated"] = ms(g.updatedAt)
+        d["title"] = g.title
+        d["note"] = g.notes
+        d["star"] = g.star
+        return d
+    }
+
+    /// Takes the website's copy of a chess game (newer than ours, or new to this phone).
+    private func adoptServer(_ d: [String: Any]) {
+        guard let sid = d["id"] as? String, let uuid = UUID(uuidString: sid) else { return }
+        var g = game(uuid) ?? ChessGameRecord()
+        g.id = uuid
+        g.startFEN = d["startFen"] as? String ?? Position.startFEN
+        let moves = d["moves"] as? [String] ?? []
+        // Rebuild SAN from the moves so it always matches this app's rules.
+        var p = Position(fen: g.startFEN) ?? .start
+        var ok: [String] = [], sans: [String] = []
+        for u in moves {
+            guard let m = Move(uci: u), p.legalMoves().contains(m) else { break }
+            sans.append(p.san(m)); ok.append(u); p = p.applying(m)
+        }
+        let changedMoves = ok != g.moves
+        g.moves = ok
+        g.sans = sans
+        let settings = d["settings"] as? [String: Any] ?? [:]
+        g.settings.playerColor = (settings["color"] as? String) == "b" ? .black : .white
+        if let t = settings["target"] as? Double { g.settings.target = min(1, max(0, t > 1 ? t / 100 : t)) }
+        if let w = settings["winFromMove"] as? Int { g.settings.playToWinFrom = w > 0 ? w : nil }
+        if let t = settings["temperature"] as? Double { g.settings.temperature = t }
+        if let m = d["model"] as? [String: Any], let file = m["file"] as? String, (m["name"] as? String)?.contains("iPhone") != true {
+            g.settings.server = CarvusServerModel(file: file, name: m["name"] as? String ?? "Carvus", version: m["version"] as? String)
+            g.engineName = (m["name"] as? String ?? "Carvus") + " (website)"
+        }
+        g.times = (d["times"] as? [Double]) ?? []
+        g.thinkMs = ((d["thinkMs"] as? [Any]) ?? []).map { $0 as? Double }
+        g.takebacks = d["takebacks"] as? Int ?? 0
+        g.title = d["title"] as? String ?? ""
+        g.notes = d["note"] as? String ?? ""
+        g.star = d["star"] as? Bool ?? false
+        switch d["result"] as? String {
+        case "1-0": g.result = .whiteWins
+        case "0-1": g.result = .blackWins
+        case "1/2-1/2": g.result = .draw
+        default: g.result = nil
+        }
+        let endings: [String: EndReason] = ["checkmate": .checkmate, "resignation": .resigned, "stalemate": .stalemate,
+                                            "repetition": .repetition, "fifty": .fiftyMove, "material": .insufficient]
+        g.reason = g.result == nil ? nil : (d["ending"] as? String).flatMap { endings[$0] } ?? (g.result == .draw ? .stalemate : .resigned)
+        if let c = d["created"] as? Double { g.createdAt = Date(timeIntervalSince1970: c / 1000) }
+        if let u = d["updated"] as? Double { g.updatedAt = Date(timeIntervalSince1970: u / 1000) }
+        if changedMoves { g.posEvals = []; g.ratings = Array(repeating: nil, count: ok.count) }
+        g.needsUpload = false
+        g.serverRaw = try? JSONSerialization.data(withJSONObject: d)
+        if let i = index(uuid) {
+            games[i] = g
+        } else {
+            games.append(g)
+            games.sort { $0.updatedAt > $1.updatedAt }
+        }
+        cache[uuid] = nil
+        if let i = index(uuid) { recompute(i) }
     }
 
     // MARK: Model
@@ -425,17 +745,18 @@ final class CarvusStore {
         return dir.appendingPathComponent("carvus-games.json")
     }()
 
-    private struct Saved: Codable { var games: [ChessGameRecord] }
+    private struct Saved: Codable { var games: [ChessGameRecord]; var pendingDeletes: [String]? }
 
     private func load() {
         guard let data = try? Data(contentsOf: Self.fileURL),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         games = saved.games
+        pendingDeletes = Set(saved.pendingDeletes ?? [])
     }
 
     private func scheduleSave() {
         saveTask?.cancel()
-        let snapshot = Saved(games: games)
+        let snapshot = Saved(games: games, pendingDeletes: Array(pendingDeletes))
         let url = Self.fileURL
         saveTask = Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 400_000_000)

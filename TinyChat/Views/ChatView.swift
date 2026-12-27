@@ -24,6 +24,23 @@ struct ChatView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+                if state.reconnecting {
+                    Label("Getting the rest of the reply from the website…", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.inkSoft)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glassCapsule(interactive: false)
+                        .padding(.bottom, 6)
+                        .transition(.opacity)
+                }
+                if state.current?.readOnly == true {
+                    Label("Made in the website's Custom mode. Read-only here.", systemImage: "lock")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.inkSoft)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glassCapsule(interactive: false)
+                        .padding(.bottom, 6)
+                }
                 if let err = state.errorBanner {
                     ErrorBanner(text: err) { withAnimation { state.errorBanner = nil } }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -32,6 +49,7 @@ struct ChatView: View {
             }
         }
         .animation(.snappy, value: state.errorBanner)
+        .animation(.snappy, value: state.reconnecting)
         .onChange(of: state.errorBanner) { _, new in
             guard new != nil else { return }
             Task {
@@ -130,6 +148,9 @@ struct MessageRow: View {
             TinyMark(size: 26)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 6) {
+                if let steps = message.steps, !steps.isEmpty {
+                    StepsView(steps: steps, live: isStreaming)
+                }
                 if message.text.isEmpty && isStreaming {
                     TypingDots()
                         .padding(.vertical, 8)
@@ -179,10 +200,32 @@ struct MessageRow: View {
                 }
                 .accessibilityLabel(copied ? "Copied" : "Copy reply")
             }
-            if isLast {
+            if isLast && state.current?.readOnly != true {
                 Button { state.regenerate() } label: { Image(systemName: "arrow.clockwise") }
                     .accessibilityLabel("Try again")
                     .disabled(state.isGenerating)
+            }
+            if let versions = message.versions, versions.count > 1, let sid = message.serverID,
+               let at = versions.firstIndex(of: sid) {
+                HStack(spacing: 6) {
+                    Button { state.selectVersion(of: message, to: versions[at - 1]) } label: { Image(systemName: "chevron.left") }
+                        .disabled(at == 0 || state.isGenerating)
+                        .accessibilityLabel("Previous version")
+                    Text("\(at + 1) / \(versions.count)").monospacedDigit()
+                    Button { state.selectVersion(of: message, to: versions[at + 1]) } label: { Image(systemName: "chevron.right") }
+                        .disabled(at == versions.count - 1 || state.isGenerating)
+                        .accessibilityLabel("Next version")
+                }
+            }
+            if message.serverID != nil {
+                Button { state.sendFeedback(message, up: true) } label: {
+                    Image(systemName: message.feedback == "up" ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }
+                .accessibilityLabel("Good reply")
+                Button { state.sendFeedback(message, up: false) } label: {
+                    Image(systemName: message.feedback == "down" ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                }
+                .accessibilityLabel("Bad reply")
             }
             if let label = message.modelLabel {
                 Text(label)
@@ -196,6 +239,59 @@ struct MessageRow: View {
         .buttonStyle(.plain)
         .frame(minHeight: 28)
         .contentShape(Rectangle())
+    }
+}
+
+/// Thoughts, calculations and searches behind a website reply: small gray text that opens.
+struct StepsView: View {
+    let steps: [ChatStep]
+    var live: Bool
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                    Text(summary)
+                    Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)).font(.caption2)
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.inkSoft)
+            }
+            .buttonStyle(.plain)
+            if open {
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, s in
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let q = s.query, !q.isEmpty {
+                            Text((s.tool == "calc" ? "Calculated " : "Looked up ") + "“\(q)”").font(.caption.weight(.semibold))
+                        }
+                        if let r = s.result, !r.isEmpty { Text(r).font(.caption).lineLimit(12) }
+                        if let l = s.link, let url = URL(string: l) {
+                            Link(url.host ?? l, destination: url).font(.caption)
+                        }
+                    }
+                    .foregroundStyle(Theme.inkSoft)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 2) }
+                }
+            }
+        }
+    }
+
+    private var icon: String {
+        if steps.contains(where: { $0.query != nil && $0.tool != "think" }) { return "magnifyingglass" }
+        return "brain"
+    }
+
+    private var summary: String {
+        let thinking = steps.contains { $0.tool == "think" }
+        let looked = steps.filter { $0.query != nil && $0.tool != "think" }.count
+        if live && steps.last?.result == "Thinking…" { return "Thinking…" }
+        var parts: [String] = []
+        if thinking { parts.append("Thought it through") }
+        if looked > 0 { parts.append(looked == 1 ? "1 lookup" : "\(looked) lookups") }
+        return parts.isEmpty ? "Details" : parts.joined(separator: " · ")
     }
 }
 

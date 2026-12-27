@@ -115,6 +115,7 @@ struct CarvusStyle: Sendable {
     init(settings: CarvusGameSettings) {
         target = settings.target
         winFromMove = settings.playToWinFrom ?? 0
+        temperature = settings.temperature
     }
     init() {}
 }

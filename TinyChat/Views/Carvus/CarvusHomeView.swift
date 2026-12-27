@@ -8,8 +8,15 @@ struct CarvusHomeView: View {
     @State private var renaming: ChessGameRecord?
     @State private var renameText = ""
     @State private var deleting: ChessGameRecord?
+    @State private var webGame: WebGame?
+    @State private var deletingOther: OtherGame?
+    @State private var showSignIn = false
+
+    struct WebGame: Identifiable { let title: String; let page: String; var id: String { page } }
 
     private var store: CarvusStore { state.carvus }
+    /// Website games other than chess (Dropline, Liar's Dice, Slipstream…), from the server's config.
+    private var siteGames: [SiteGameEntry] { (state.account.config?.games ?? []).filter { $0.id != "chess" } }
 
     var body: some View {
         @Bindable var state = state
@@ -24,6 +31,24 @@ struct CarvusHomeView: View {
                         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
+                }
+
+                if !siteGames.isEmpty {
+                    Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(siteGames) { g in siteGameCard(g) }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 4)
+                        }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    } header: {
+                        Text("More games on the website")
+                    } footer: {
+                        if !state.account.isSignedIn { Text("Sign in under Settings to play these and keep them in your library.") }
+                    }
                 }
 
                 if !store.inProgress.isEmpty {
@@ -49,11 +74,21 @@ struct CarvusHomeView: View {
                             Text("\(r.wins)W · \(r.draws)D · \(r.losses)L").monospacedDigit()
                         }
                     }
+                } footer: {
+                    syncFooter
+                }
+
+                if !store.otherGames.isEmpty {
+                    Section("Your other games") {
+                        ForEach(store.otherGames) { g in otherRow(g) }
+                    }
                 }
             }
+            .refreshable { await store.sync() }
+            .task { await store.sync() }
             .scrollContentBackground(.hidden)
             .background(Backdrop())
-            .navigationTitle("Carvus")
+            .navigationTitle("Games")
             .navigationDestination(for: UUID.self) { id in CarvusGameView(gameID: id) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -62,6 +97,11 @@ struct CarvusHomeView: View {
                 }
             }
             .sheet(isPresented: $showSettings) { CarvusSettingsSheet() }
+            .sheet(isPresented: $showSignIn) { SignInSheet() }
+            .fullScreenCover(item: $webGame) { g in SiteGameScreen(title: g.title, page: g.page) }
+            .confirmationDialog("Delete this game?", isPresented: Binding(get: { deletingOther != nil }, set: { if !$0 { deletingOther = nil } }), titleVisibility: .visible) {
+                Button("Delete game", role: .destructive) { if let g = deletingOther { withAnimation { store.deleteOther(g) } }; deletingOther = nil }
+            } message: { Text("It's removed from your library. The website can bring it back for an hour.") }
             .alert("Rename game", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Title", text: $renameText)
                 Button("Save") { if let g = renaming { store.rename(g.id, to: renameText) }; renaming = nil }
@@ -70,6 +110,96 @@ struct CarvusHomeView: View {
             .confirmationDialog("Delete this game?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
                 Button("Delete game", role: .destructive) { if let g = deleting { withAnimation { store.delete(g.id) } }; deleting = nil }
             } message: { Text("Its moves and notes are removed for good.") }
+        }
+    }
+
+    @ViewBuilder
+    private var syncFooter: some View {
+        if state.account.isSignedIn {
+            switch store.syncStatus {
+            case .syncing: Label("Syncing with your account…", systemImage: "arrow.triangle.2.circlepath")
+            case .failed(let m): Label("Not synced: \(m)", systemImage: "exclamationmark.icloud").foregroundStyle(Theme.warn)
+            case .ok: Label("Synced with guythatlives.net", systemImage: "checkmark.icloud")
+            case .idle: EmptyView()
+            }
+        } else if !store.games.isEmpty {
+            Text("Saved on this phone. Sign in to keep them in your website library too.")
+        }
+    }
+
+    private func siteGameCard(_ g: SiteGameEntry) -> some View {
+        let playable = g.ready && g.page != nil
+        return Button {
+            guard playable, let page = g.page else { return }
+            if state.account.isSignedIn { webGame = WebGame(title: g.title ?? g.name, page: page) } else { showSignIn = true }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: Self.icon(for: g.id))
+                    .font(.title2)
+                    .foregroundStyle(playable ? Theme.ember : Theme.inkSoft)
+                Spacer(minLength: 0)
+                Text(g.title ?? g.name)
+                    .font(.headline)
+                    .foregroundStyle(playable ? Theme.ink : Theme.inkSoft)
+                    .lineLimit(1)
+                Text(playable ? (state.account.isSignedIn ? "Play" : "Sign in to play") : "Not ready yet")
+                    .font(.caption)
+                    .foregroundStyle(Theme.inkSoft)
+            }
+            .padding(14)
+            .frame(width: 150, height: 120, alignment: .leading)
+            .glassCard(cornerRadius: 20, interactive: playable)
+            .opacity(playable ? 1 : 0.55)
+        }
+        .buttonStyle(.plain)
+        .disabled(!playable)
+        .accessibilityLabel("\(g.title ?? g.name), \(playable ? "play on the website" : "not ready yet")")
+    }
+
+    static func icon(for game: String) -> String {
+        switch game {
+        case "dropline": return "circle.grid.3x3.fill"
+        case "liars-dice": return "dice"
+        case "slipstream": return "wind"
+        default: return "gamecontroller"
+        }
+    }
+
+    static func gameName(_ id: String) -> String {
+        switch id {
+        case "dropline": return "Dropline"
+        case "liars-dice": return "Liar's Dice"
+        case "slipstream": return "Slipstream"
+        default: return id.capitalized
+        }
+    }
+
+    private func otherRow(_ g: OtherGame) -> some View {
+        Button {
+            webGame = WebGame(title: "Your games", page: "/games/saved")
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: Self.icon(for: g.game))
+                    .foregroundStyle(Theme.ember)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.ember.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(g.title.isEmpty ? Self.gameName(g.game) : g.title)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text([Self.gameName(g.game), g.updated.formatted(date: .abbreviated, time: .shortened), g.result == "*" ? "in progress" : g.result]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(Theme.inkSoft).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if g.star { Image(systemName: "star.fill").foregroundStyle(Theme.ember).font(.caption) }
+                Image(systemName: "safari").foregroundStyle(Theme.inkSoft).font(.footnote)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Theme.card.opacity(0.7))
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { deletingOther = g } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
@@ -87,6 +217,7 @@ struct CarvusHomeView: View {
                     .tint(Theme.inkSoft)
             }
             .contextMenu {
+                Button { store.toggleStar(g.id) } label: { Label(g.star ? "Remove star" : "Star", systemImage: g.star ? "star.slash" : "star") }
                 Button { renameText = g.title; renaming = g } label: { Label("Rename", systemImage: "pencil") }
                 ShareLink(item: g.pgn) { Label("Share PGN", systemImage: "square.and.arrow.up") }
                 Button(role: .destructive) { deleting = g } label: { Label("Delete", systemImage: "trash") }
@@ -167,6 +298,21 @@ struct NewGameCard: View {
             }
             .pickerStyle(.segmented)
 
+            if state.account.isSignedIn && !store.serverChessModels.isEmpty {
+                HStack {
+                    Text("Opponent").font(.subheadline).foregroundStyle(Theme.ink)
+                    Spacer()
+                    Picker("Opponent", selection: $store.prefs.serverModelFile) {
+                        Text("Carvus on this phone").tag(String?.none)
+                        ForEach(store.serverChessModels) { m in
+                            Text(store.serverChessModels.count > 1 ? "\(m.name) · website" : "Carvus on the website").tag(String?.some(m.file))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(Theme.ember)
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 Slider(value: $store.prefs.target, in: 0.5...0.7, step: 0.01)
                 HStack {
@@ -203,10 +349,14 @@ struct GameRow: View {
         HStack(spacing: 12) {
             ResultBadge(game: game)
             VStack(alignment: .leading, spacing: 3) {
-                Text(game.title.isEmpty ? defaultTitle : game.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(game.title.isEmpty ? defaultTitle : game.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    if game.star { Image(systemName: "star.fill").font(.caption2).foregroundStyle(Theme.ember) }
+                    if game.settings.server != nil { Image(systemName: "globe").font(.caption2).foregroundStyle(Theme.inkSoft) }
+                }
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(Theme.inkSoft)

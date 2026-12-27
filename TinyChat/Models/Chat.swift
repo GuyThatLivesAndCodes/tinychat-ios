@@ -13,6 +13,21 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     var modelLabel: String?
     /// Set when generation failed or was cut short.
     var note: String?
+    // Synced with the website (nil for chats kept only on this phone).
+    var serverID: String?
+    /// Ids of every version of this message (itself included).
+    var versions: [String]?
+    /// Thoughts, calculations and searches behind a reply.
+    var steps: [ChatStep]?
+    var feedback: String?
+}
+
+/// A thought, calculation or search behind a reply (from the website).
+struct ChatStep: Codable, Hashable, Sendable {
+    var tool: String?
+    var query: String?
+    var result: String?
+    var link: String?
 }
 
 struct Conversation: Identifiable, Codable, Hashable, Sendable {
@@ -21,6 +36,10 @@ struct Conversation: Identifiable, Codable, Hashable, Sendable {
     var messages: [ChatMessage] = []
     var createdAt = Date()
     var updatedAt = Date()
+    /// The website's id when this chat lives on your account.
+    var serverID: String?
+    /// Made in the website's Custom mode: shown read-only.
+    var readOnly: Bool?
 
     var preview: String {
         messages.last(where: { $0.role != .system })?.text

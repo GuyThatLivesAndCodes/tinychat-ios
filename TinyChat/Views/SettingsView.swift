@@ -24,6 +24,8 @@ struct SettingsView: View {
     private var form: some View {
         @Bindable var state = state
         return Form {
+                AccountSection()
+
                 Section {
                     NavigationLink {
                         ModelLibraryView(embedded: true)
